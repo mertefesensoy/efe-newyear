@@ -1,0 +1,36 @@
+// A tiny model learns what comes after a year.
+import show;
+
+layer Model {
+    param w: tensor[f32; 1, 1] = zeros(1, 1);
+    param b: tensor[f32; 1, 1] = zeros(1, 1);
+
+    fn forward(self, x: tensor[f32; N, 1])
+        -> tensor[f32; N, 1] {
+        x @ self.w + expand(self.b, N, 1)
+    }
+}
+
+fn step(m: Model, x: tensor[f32; N, 1],
+        y: tensor[f32; N, 1]) -> Model {
+    let loss = mean((m.forward(x) - y) ** 2.0);
+    m - 0.000025 * grad(loss, wrt: m)
+}
+
+// What the model says comes after 2026.
+fn guess(m: Model) -> f32 {
+    2026.0 + m.forward([[0.0]])[0, 0]
+}
+
+fn main() {
+    // Years counted from 2026: 2022 is -4.
+    let x = [[-4.0], [-3.0], [-2.0], [-1.0]];
+    let y = x + 1.0; // the year that came next
+
+    let mut m = Model();
+    for tick in 0..100 {
+        for k in 0..8000 { m = step(m, x, y); }
+        show.countdown(tick, guess(m));
+    }
+    show.fireworks(i64(round(guess(m))));
+}

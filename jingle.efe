@@ -1,0 +1,58 @@
+// Plays Jingle Bells into a file: efe run jingle.efe
+
+let RATE: i64 = 44100;  // samples in a second
+let BEAT: f64 = 0.22;   // seconds
+
+// Each note counts piano keys up from A (440 Hz):
+// C is 3, D 5, E 7, F 8 and G 10.
+let NOTES: tensor[f64; 25] = [
+    7, 7, 7,  7, 7, 7,  7, 10, 3, 5,  7,
+    8, 8, 8, 8,  8, 7, 7, 7, 7,  10, 10, 8, 5,  3,
+];
+let BEATS: tensor[f64; 25] = [
+    1, 1, 2,  1, 1, 2,  1, 1, 1.5, 0.5,  4,
+    1, 1, 1.5, 0.5,  1, 1, 1, 0.5, 0.5,  1, 1, 1, 1,  4,
+];
+
+// One note: a wave that is almost square, and fades to nothing.
+fn note(key: f64, seconds: f64) -> tensor[f64; _] {
+    let n = i64(seconds * f64(RATE));
+    let mut t: tensor[f64; _] = f64(zeros(n));
+    for i in 0..n { t[i] = f64(i) / f64(RATE); }
+
+    let pitch = 440.0 * 2.0 ** (key / 12.0);
+    let wave = tanh(3.0 * sin(t * (6.283185307179586 * pitch)));
+    wave .* (1.0 - t / seconds) ** 2.0
+}
+
+// Adds `n` to the file as `count` bytes, the smallest first.
+fn number(out: list[u8], n: i64, count: i64) -> list[u8] {
+    let mut out = out;
+    for i in 0..count { out = push(out, u8(n >> 8 * i & 255)); }
+    out
+}
+
+fn text(out: list[u8], s: str) -> list[u8] {
+    concat(out, bytes_to_list(bytes(s)))
+}
+
+fn main() {
+    let mut sound: list[u8] = [];
+    for i in 0..len(NOTES) {
+        let wave = i64(round(note(NOTES[i], BEATS[i] * BEAT) * 14000.0));
+        for k in 0..len(wave) { sound = number(sound, wave[k], 2); }
+    }
+
+    // A WAV file is a short header, and then the samples.
+    let mut out = number(text([], "RIFF"), 36 + len(sound), 4);
+    out = number(text(out, "WAVEfmt "), 16, 4);
+    out = number(number(out, 1, 2), 1, 2);
+    out = number(number(out, RATE, 4), RATE * 2, 4);
+    out = number(number(out, 2, 2), 16, 2);
+    out = number(text(out, "data"), len(sound), 4);
+
+    match write_bytes("jingle.wav", list_to_bytes(concat(out, sound))) {
+        Result.Ok(v) => print("jingle.wav:", v, "bytes"),
+        Result.Err(e) => print("can't write jingle.wav:", e),
+    }
+}

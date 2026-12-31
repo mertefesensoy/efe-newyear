@@ -1,0 +1,200 @@
+// Draws the countdown and the fireworks for newyear.efe, with nothing but
+// `print`. One character cell holds two pixels, one above the other.
+// The terminal needs at least 48 columns and 28 rows.
+
+let W: i64 = 48;
+let H: i64 = 52;
+
+// Efe has no clock yet, so an empty loop sets the pace of the fireworks.
+// Raise it if they are too fast on your computer.
+let PAUSE: i64 = 1000000;
+
+// The digits 0 to 9 and a point: seven rows of five pixels, one bit each.
+let FONT: tensor[i64; 11, 7] = [
+    [14, 17, 17, 17, 17, 17, 14],
+    [4, 12, 4, 4, 4, 4, 14],
+    [14, 17, 1, 2, 4, 8, 31],
+    [31, 2, 4, 2, 1, 17, 14],
+    [2, 6, 10, 18, 31, 2, 2],
+    [31, 16, 30, 1, 1, 17, 14],
+    [6, 8, 16, 30, 17, 17, 14],
+    [31, 1, 2, 4, 8, 8, 8],
+    [14, 17, 17, 14, 17, 17, 14],
+    [14, 17, 17, 15, 1, 2, 12],
+    [0, 0, 0, 0, 0, 12, 12],
+];
+let BITS: tensor[i64; 5] = [16, 8, 4, 2, 1];
+
+// Terminal colours from dark to bright, one row for each kind of spark.
+let SPARKS: tensor[i64; 4, 8] = [
+    [0, 17, 18, 20, 27, 33, 117, 231],   // blue
+    [0, 52, 94, 136, 178, 220, 228, 231], // gold
+    [0, 52, 89, 125, 162, 205, 218, 231], // pink
+    [0, 22, 23, 30, 37, 44, 123, 231],   // teal
+];
+
+struct Shell {
+    born: i64;
+    x: f32;
+    y: f32;
+    hue: i64;
+    dx: tensor[f32; 56];
+    dy: tensor[f32; 56];
+}
+
+fn shell(born: i64, x: f32, y: f32, hue: i64, size: f32) -> Shell {
+    let angle: tensor[f32; 56] = uniform(56, low: 0.0, high: 6.2832);
+    let speed: tensor[f32; 56] = uniform(56, low: 0.3, high: 1.0);
+    Shell(born: born, x: x, y: y, hue: hue,
+          dx: cos(angle) .* speed * size, dy: sin(angle) .* speed * size)
+}
+
+fn blank() -> list[i64] {
+    let mut c: list[i64] = [];
+    for i in 0..W * H { c = push(c, 0); }
+    c
+}
+
+fn put(c: list[i64], x: i64, y: i64, color: i64) -> list[i64] {
+    let mut c = c;
+    if x >= 0 && x < W && y >= 0 && y < H { c[y * W + x] = color; }
+    c
+}
+
+// How wide `text` is in pixels.
+fn width(text: str, size: i64) -> i64 {
+    len(chars(text)) * 6 * size - size
+}
+
+// Writes `text` in big digits. Pixels from the row `fill` down are `bright`.
+fn digits(c: list[i64], text: str, top: i64, size: i64,
+          fill: i64, dim: i64, bright: i64) -> list[i64] {
+    let mut c = c;
+    let mut left = (W - width(text, size)) / 2;
+    for ch in chars(text) {
+        let glyph = if ch == "." { 10 } else { digit(ch) };
+        for r in 0..7 * size {
+            let color = if top + r >= fill { bright } else { dim };
+            for q in 0..5 * size {
+                if (FONT[glyph, r / size] / BITS[q / size]) % 2 == 1 {
+                    c = put(c, left + q, top + r, color);
+                }
+            }
+        }
+        left = left + 6 * size;
+    }
+    c
+}
+
+fn digit(ch: str) -> i64 {
+    let mut d = 0;
+    for i in 0..10 { if str(i) == ch { d = i; } }
+    d
+}
+
+fn center(text: str) -> str {
+    let mut s = "";
+    for i in 0..(W - len(chars(text))) / 2 { s = s + " "; }
+    s + text
+}
+
+// Prints one picture in place of the last. `notes` puts text on some rows.
+fn draw(c: list[i64], notes: map[i64, str]) {
+    let mut out = "\u{1b}[?2026h\u{1b}[?25l\u{1b}[H";
+    for row in 0..H / 2 {
+        if has(notes, row) {
+            out = out + notes[row];
+        } else {
+            let mut fg = -1;
+            let mut bg = -1;
+            for x in 0..W {
+                let a = c[row * 2 * W + x];
+                let b = c[(row * 2 + 1) * W + x];
+                let front = if a > 0 { a } else { b };
+                let back = if a > 0 && b != a { b } else { 0 };
+                if front > 0 && front != fg {
+                    out = out + f"\u{1b}[38;5;{front}m";
+                    fg = front;
+                }
+                if back != bg {
+                    out = out + if back > 0 { f"\u{1b}[48;5;{back}m" } else { "\u{1b}[49m" };
+                    bg = back;
+                }
+                out = out + if front == 0 { " " } else if a == b { "█" }
+                            else if a > 0 { "▀" } else { "▄" };
+            }
+        }
+        out = out + "\u{1b}[0m\u{1b}[K\n";
+    }
+    print(out + "\u{1b}[?2026l\u{1b}[1A");
+}
+
+// One of the 100 pictures of the countdown: ten for each number.
+pub fn countdown(tick: i64, guess: f32) {
+    if tick == 0 { print("\u{1b}[2J"); }
+    let part = tick % 10 + 1;
+    let mut c = blank();
+    c = digits(c, str(10 - tick / 10), 6, 4, 34 - 28 * part / 10, 19, 33);
+    c = digits(c, f"{guess:.2}", 40, 1, 0, 0, 231);
+
+    let mut bar = "\u{1b}[38;5;33m";
+    for i in 0..W - 4 {
+        if i == (W - 4) * (tick + 1) / 100 { bar = bar + "\u{1b}[38;5;19m"; }
+        bar = bar + "━";
+    }
+    draw(c, [
+        1: "\u{1b}[38;5;110m" + center("a tiny model learns what comes after 2026"),
+        18: "\u{1b}[38;5;110m" + center("its guess so far"),
+        25: "  " + bar,
+    ]);
+}
+
+pub fn fireworks(year: i64) {
+    let shells = [
+        shell(8, 24.0, 14.0, 1, 1.9), shell(26, 10.0, 11.0, 0, 1.5),
+        shell(36, 38.0, 12.0, 2, 1.6), shell(54, 24.0, 9.0, 3, 1.7),
+        shell(66, 8.0, 15.0, 2, 1.4), shell(74, 40.0, 14.0, 0, 1.5),
+        shell(92, 15.0, 10.0, 1, 1.6), shell(98, 34.0, 11.0, 3, 1.6),
+        shell(116, 24.0, 13.0, 1, 2.1), shell(118, 9.0, 12.0, 0, 1.6),
+        shell(122, 39.0, 12.0, 2, 1.6),
+    ];
+    let mut hue = blank();
+    let mut heat = blank();
+    for f in 0..160 {
+        // Every pixel cools down a little, which leaves the trails.
+        for i in 0..W * H { if heat[i] > 0 { heat[i] = heat[i] - 1; } }
+
+        for s in shells {
+            let age = f - s.born;
+            if age >= -14 && age < 0 {
+                let y = i64(s.y) - age * 3;
+                hue = put(hue, i64(s.x), y, s.hue);
+                heat = put(heat, i64(s.x), y, 6);
+            }
+            if age >= 0 && age < 34 {
+                // Where the sparks are now: air slows them, and they fall.
+                let t = f32(age);
+                let reach = (1.0 - 0.9 ** t) / 0.1;
+                let xs = s.x + s.dx * reach;
+                let ys = s.y + s.dy * reach + 0.012 * t * t;
+                for i in 0..56 {
+                    if (i + f) % 5 > 0 || age < 18 {
+                        let x = i64(round(xs[i]));
+                        let y = i64(round(ys[i]));
+                        hue = put(hue, x, y, s.hue);
+                        heat = put(heat, x, y, 7 - age / 6);
+                    }
+                }
+            }
+        }
+
+        let mut c = blank();
+        for i in 0..W * H { if heat[i] > 0 { c[i] = SPARKS[hue[i], heat[i]]; } }
+        c = digits(c, str(year), 26, 2, 0, 0, if f < 3 { 231 } else { 39 });
+        draw(c, [
+            22: "\u{1b}[1;97m" + center(f"*  .  *  Happy {year}!  *  .  *"),
+        ]);
+        for wait in 0..PAUSE {}
+    }
+    print("\u{1b}[?25h\u{1b}[1A");
+}
